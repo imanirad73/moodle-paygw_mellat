@@ -236,11 +236,10 @@ final class processor_test extends \advanced_testcase {
         $this->assertFalse($this->is_enrolled());
     }
 
-    public function test_callback_verify_retried_then_inquiry(): void {
+    public function test_callback_verify_retried(): void {
         $tx = $this->start_payment();
         $timeout = new bank_exception('errorbankconnection', 'paygw_mellat');
-        $this->bank->responses['bpVerifyRequest'] = [$timeout, '34', $timeout];
-        $this->bank->responses['bpInquiryRequest'] = ['0'];
+        $this->bank->responses['bpVerifyRequest'] = [$timeout, '34', '0'];
         $this->bank->responses['bpSettleRequest'] = ['0'];
 
         $result = $this->processor->handle_callback($this->callback_data($tx));
@@ -260,21 +259,142 @@ final class processor_test extends \advanced_testcase {
     }
 
     public function test_callback_not_verified(): void {
+        global $DB;
         $tx = $this->start_payment();
         $this->bank->responses['bpVerifyRequest'] = ['34', '34', '34'];
-        $this->bank->responses['bpInquiryRequest'] = ['42'];
+        $this->bank->responses['bpInquiryRequest'] = ['44', '44'];
 
         $result = $this->processor->handle_callback($this->callback_data($tx));
-
-        $this->assertSame(processor::STATUS_FAILED, $result->status);
+        $this->assertSame(processor::STATUS_UNKNOWN, $result->status);
         $this->assertFalse($this->is_enrolled());
+
+        // The bank says the sale was never verified: kept for a day, then given up.
+        $sink = $this->redirectMessages();
+        $result = $this->processor->process($result, time() + HOURSECS);
+        $this->assertSame(processor::STATUS_UNKNOWN, $result->status);
+        $result = $this->processor->process($result, time() + processor::GIVE_UP_AFTER + 1);
+        $this->assertSame(processor::STATUS_FAILED, $result->status);
+        $this->assertSame(0, $sink->count());
+        $this->assertSame(processor::STATUS_FAILED, $DB->get_field('paygw_mellat_tx', 'status', ['id' => $tx->id]));
+    }
+
+    public function test_interrupted_callback_is_reversed(): void {
+        global $DB;
+        $tx = $this->start_payment();
+        // The request died after the bank reported the payment but before verification finished.
+        $DB->update_record('paygw_mellat_tx', (object) ['id' => $tx->id, 'status' => processor::STATUS_UNKNOWN,
+            'salereferenceid' => 987654321012, 'timecreated' => time() - 2 * processor::EXPIRE_AFTER]);
+        $this->bank->responses['bpInquiryRequest'] = ['43'];
+        $this->bank->responses['bpReversalRequest'] = ['0'];
+
+        $task = new task\process_transactions();
+        $task->set_processor($this->processor);
+        $this->expectOutputRegex('/unknown -> reversed/');
+        $task->execute();
+
+        $this->assertSame(['bpPayRequest', 'bpInquiryRequest', 'bpReversalRequest'], $this->bank->get_called_methods());
+    }
+
+    public function test_verified_sale_is_never_given_up(): void {
+        global $DB;
+        $tx = $this->start_payment();
+        $DB->delete_records('enrol', ['id' => $this->instanceid]);
+        $timeout = new bank_exception('errorbankconnection', 'paygw_mellat');
+        $this->bank->responses['bpVerifyRequest'] = ['0'];
+        $this->bank->responses['bpReversalRequest'] = [$timeout, '34', '34'];
+
+        $result = $this->processor->handle_callback($this->callback_data($tx));
+        $this->assertDebuggingCalled();
+        $this->assertSame(processor::STATUS_UNKNOWN, $result->status);
+        $this->assertNotEmpty($result->timeverified);
+
+        $sink = $this->redirectMessages();
+        $result = $this->processor->process($result, time() + processor::GIVE_UP_AFTER + 1);
+        $this->assertSame(processor::STATUS_UNKNOWN, $result->status);
+        $messages = $sink->get_messages();
+        $this->assertCount(1, $messages);
+        $this->assertSame('transactionproblem', $messages[0]->eventtype);
+        $this->assertStringContainsString((string) $tx->orderid, $messages[0]->fullmessage);
+
+        // Managers are told once; reversal is still retried.
+        $sink->clear();
+        $result = $this->processor->process($result, time() + 2 * processor::GIVE_UP_AFTER);
+        $this->assertSame(processor::STATUS_UNKNOWN, $result->status);
+        $this->assertSame(0, $sink->count());
+        $this->assertSame(
+            ['bpPayRequest', 'bpVerifyRequest', 'bpReversalRequest', 'bpReversalRequest', 'bpReversalRequest'],
+            $this->bank->get_called_methods()
+        );
+    }
+
+    public function test_unsettled_payment_is_reported(): void {
+        $tx = $this->start_payment();
+        $this->bank->responses['bpVerifyRequest'] = ['0'];
+        $this->bank->responses['bpSettleRequest'] = ['34', '34'];
+        $result = $this->processor->handle_callback($this->callback_data($tx));
+        $this->assertSame(processor::STATUS_VERIFIED, $result->status);
+
+        $sink = $this->redirectMessages();
+        $result = $this->processor->process($result, time() + processor::NOTIFY_UNSETTLED_AFTER + 1);
+        $this->assertSame(processor::STATUS_VERIFIED, $result->status);
+        $this->assertSame(1, $sink->count());
+    }
+
+    public function test_status_changes_are_logged(): void {
+        $sink = $this->redirectEvents();
+        $tx = $this->start_payment();
+        $this->bank->responses['bpVerifyRequest'] = ['0'];
+        $this->bank->responses['bpSettleRequest'] = ['0'];
+        $this->processor->handle_callback($this->callback_data($tx));
+
+        $changes = [];
+        foreach ($sink->get_events() as $event) {
+            if ($event instanceof event\transaction_status_changed) {
+                $this->assertEquals($this->user->id, $event->relateduserid);
+                $changes[] = $event->other['from'] . '>' . $event->other['to'];
+            }
+        }
+        $this->assertSame(['new>pending', 'pending>unknown', 'unknown>verified', 'verified>completed'], $changes);
+    }
+
+    public function test_unknown_already_reversed(): void {
+        global $DB;
+        $tx = $this->start_payment();
+        $DB->update_record('paygw_mellat_tx', (object) ['id' => $tx->id, 'status' => processor::STATUS_UNKNOWN,
+            'salereferenceid' => 987654321012]);
+        $this->bank->responses['bpInquiryRequest'] = ['48'];
+
+        $result = $this->processor->process($tx);
+
+        $this->assertSame(processor::STATUS_REVERSED, $result->status);
+    }
+
+    public function test_task_stops_settling_old_sales(): void {
+        global $DB;
+        $tx = $this->start_payment();
+        $DB->update_record('paygw_mellat_tx', (object) ['id' => $tx->id, 'status' => processor::STATUS_VERIFIED,
+            'salereferenceid' => 987654321012, 'timeverified' => time() - processor::STOP_SETTLING_AFTER - 1]);
+
+        $task = new task\process_transactions();
+        $task->set_processor($this->processor);
+        $task->execute();
+
+        $this->assertSame(['bpPayRequest'], $this->bank->get_called_methods());
+    }
+
+    public function test_start_is_rate_limited(): void {
+        for ($i = 0; $i < processor::RATE_LIMIT; $i++) {
+            $this->start_payment();
+        }
+        $this->expectException(\moodle_exception::class);
+        $this->start_payment();
     }
 
     public function test_unknown_result_is_reversed_by_task(): void {
         $tx = $this->start_payment();
         $timeout = new bank_exception('errorbankconnection', 'paygw_mellat');
         $this->bank->responses['bpVerifyRequest'] = [$timeout, $timeout, $timeout];
-        $this->bank->responses['bpInquiryRequest'] = [$timeout, '0'];
+        $this->bank->responses['bpInquiryRequest'] = ['0'];
         $this->bank->responses['bpReversalRequest'] = ['0'];
 
         $result = $this->processor->handle_callback($this->callback_data($tx));

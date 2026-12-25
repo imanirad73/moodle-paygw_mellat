@@ -39,29 +39,23 @@ if ($ADMIN->fulltree) {
         get_string('bankaddresses', 'paygw_mellat'),
         get_string('bankaddresses_desc', 'paygw_mellat')
     ));
-    $settings->add(new admin_setting_configtext(
+    $settings->add(new \paygw_mellat\local\admin_setting_httpsurl(
         'paygw_mellat/serviceurl',
         get_string('serviceurl', 'paygw_mellat'),
         '',
-        \paygw_mellat\client::DEFAULT_SERVICE_URL,
-        PARAM_URL,
-        60
+        \paygw_mellat\client::DEFAULT_SERVICE_URL
     ));
-    $settings->add(new admin_setting_configtext(
+    $settings->add(new \paygw_mellat\local\admin_setting_httpsurl(
         'paygw_mellat/paymenturl',
         get_string('paymenturl', 'paygw_mellat'),
         '',
-        \paygw_mellat\client::DEFAULT_PAYMENT_URL,
-        PARAM_URL,
-        60
+        \paygw_mellat\client::DEFAULT_PAYMENT_URL
     ));
-    $settings->add(new admin_setting_configtext(
+    $settings->add(new \paygw_mellat\local\admin_setting_httpsurl(
         'paygw_mellat/paymenturlen',
         get_string('paymenturlen', 'paygw_mellat'),
         '',
-        \paygw_mellat\client::DEFAULT_PAYMENT_URL_EN,
-        PARAM_URL,
-        60
+        \paygw_mellat\client::DEFAULT_PAYMENT_URL_EN
     ));
 }
 

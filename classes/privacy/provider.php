@@ -23,6 +23,7 @@ use core_privacy\local\request\contextlist;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use paygw_mellat\processor;
 
 /**
  * Privacy provider for paygw_mellat.
@@ -48,18 +49,30 @@ class provider implements
     public static function get_metadata(collection $collection): collection {
         $collection->add_database_table('paygw_mellat_tx', [
             'userid' => 'privacy:metadata:paygw_mellat_tx:userid',
+            'component' => 'privacy:metadata:paygw_mellat_tx:item',
+            'paymentarea' => 'privacy:metadata:paygw_mellat_tx:item',
+            'itemid' => 'privacy:metadata:paygw_mellat_tx:item',
             'amount' => 'privacy:metadata:paygw_mellat_tx:amount',
+            'currency' => 'privacy:metadata:paygw_mellat_tx:amount',
             'orderid' => 'privacy:metadata:paygw_mellat_tx:orderid',
+            'refid' => 'privacy:metadata:paygw_mellat_tx:refid',
             'salereferenceid' => 'privacy:metadata:paygw_mellat_tx:salereferenceid',
             'cardpan' => 'privacy:metadata:paygw_mellat_tx:cardpan',
+            'finalamount' => 'privacy:metadata:paygw_mellat_tx:finalamount',
+            'rescode' => 'privacy:metadata:paygw_mellat_tx:rescode',
             'status' => 'privacy:metadata:paygw_mellat_tx:status',
+            'paymentid' => 'privacy:metadata:paygw_mellat_tx:paymentid',
             'timecreated' => 'privacy:metadata:paygw_mellat_tx:timecreated',
+            'timemodified' => 'privacy:metadata:paygw_mellat_tx:timecreated',
+            'timeverified' => 'privacy:metadata:paygw_mellat_tx:timecreated',
+            'timenotified' => 'privacy:metadata:paygw_mellat_tx:timecreated',
         ], 'privacy:metadata:paygw_mellat_tx');
 
         $collection->add_external_location_link('bank', [
             'orderid' => 'privacy:metadata:bank:orderid',
             'amount' => 'privacy:metadata:bank:amount',
             'mobile' => 'privacy:metadata:bank:mobile',
+            'additionaldata' => 'privacy:metadata:bank:additionaldata',
         ], 'privacy:metadata:bank');
 
         return $collection;
@@ -90,7 +103,7 @@ class provider implements
         if (!$userlist->get_context() instanceof \context_system) {
             return;
         }
-        $userlist->add_from_sql('userid', 'SELECT userid FROM {paygw_mellat_tx}', []);
+        $userlist->add_from_sql('userid', 'SELECT userid FROM {paygw_mellat_tx} WHERE userid > 0', []);
     }
 
     /**
@@ -125,7 +138,7 @@ class provider implements
     public static function delete_data_for_all_users_in_context(\context $context) {
         global $DB;
         if ($context instanceof \context_system) {
-            $DB->delete_records('paygw_mellat_tx');
+            self::delete_transactions($DB->get_fieldset_select('paygw_mellat_tx', 'id', 'userid > 0'));
         }
     }
 
@@ -138,7 +151,9 @@ class provider implements
         global $DB;
         foreach ($contextlist->get_contexts() as $context) {
             if ($context instanceof \context_system) {
-                $DB->delete_records('paygw_mellat_tx', ['userid' => $contextlist->get_user()->id]);
+                self::delete_transactions($DB->get_fieldset_select('paygw_mellat_tx', 'id', 'userid = :userid', [
+                    'userid' => $contextlist->get_user()->id,
+                ]));
             }
         }
     }
@@ -154,7 +169,7 @@ class provider implements
             return;
         }
         [$insql, $params] = $DB->get_in_or_equal($userlist->get_userids(), SQL_PARAMS_NAMED);
-        $DB->delete_records_select('paygw_mellat_tx', "userid $insql", $params);
+        self::delete_transactions($DB->get_fieldset_select('paygw_mellat_tx', 'id', "userid $insql", $params));
     }
 
     /**
@@ -183,7 +198,40 @@ class provider implements
      */
     public static function delete_data_for_payment_sql(string $paymentsql, array $paymentparams) {
         global $DB;
-        $DB->delete_records_select('paygw_mellat_tx', "paymentid IN ({$paymentsql})", $paymentparams);
+        $ids = $DB->get_fieldset_select('paygw_mellat_tx', 'id', "paymentid IN ({$paymentsql})", $paymentparams);
+        self::delete_transactions($ids);
+    }
+
+    /**
+     * Deletes transactions, or anonymises those the bank still has to settle or reverse.
+     *
+     * Payments being settled or reversed keep the data the bank needs, without the user and card. Payments
+     * the user may still finish at the bank are expired, so they can no longer be delivered to anybody.
+     *
+     * @param array $ids Transaction ids
+     */
+    protected static function delete_transactions(array $ids): void {
+        global $DB;
+        if (!$ids) {
+            return;
+        }
+        $open = [processor::STATUS_NEW, processor::STATUS_PENDING];
+        $unfinished = [processor::STATUS_VERIFIED, processor::STATUS_UNKNOWN];
+        foreach (array_chunk($ids, 500) as $chunk) {
+            [$idsql, $params] = $DB->get_in_or_equal($chunk, SQL_PARAMS_NAMED, 'tx');
+            [$opensql, $openparams] = $DB->get_in_or_equal($open, SQL_PARAMS_NAMED, 'op');
+            [$unfsql, $unfparams] = $DB->get_in_or_equal($unfinished, SQL_PARAMS_NAMED, 'uf');
+            $DB->execute(
+                "UPDATE {paygw_mellat_tx} SET status = :expired, userid = 0, cardpan = NULL
+                  WHERE id $idsql AND status $opensql",
+                ['expired' => processor::STATUS_EXPIRED] + $params + $openparams
+            );
+            $DB->execute(
+                "UPDATE {paygw_mellat_tx} SET userid = 0, cardpan = NULL WHERE id $idsql AND status $unfsql",
+                $params + $unfparams
+            );
+            $DB->delete_records_select('paygw_mellat_tx', "id $idsql AND userid <> 0", $params);
+        }
     }
 
     /**
@@ -194,8 +242,10 @@ class provider implements
      */
     protected static function transform_record(\stdClass $record): \stdClass {
         return (object) [
+            'item' => $record->component . '/' . $record->paymentarea . '/' . $record->itemid,
             'amount' => $record->amount,
             'currency' => $record->currency,
+            'finalamount' => $record->finalamount,
             'orderid' => $record->orderid,
             'salereferenceid' => $record->salereferenceid,
             'cardpan' => $record->cardpan,

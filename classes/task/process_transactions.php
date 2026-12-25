@@ -65,8 +65,12 @@ class process_transactions extends \core\task\scheduled_task {
             'pending' => processor::STATUS_PENDING,
             'expiry' => $now - processor::EXPIRE_AFTER,
         ];
-        $sql = "status $insql OR (status IN (:new, :pending) AND timecreated < :expiry)";
-        $records = $DB->get_records_select('paygw_mellat_tx', $sql, $params, 'id', 'id, status', 0, 500);
+        // Settlement is retried for a limited time; older cases stay listed on the transactions page.
+        $params['verified'] = processor::STATUS_VERIFIED;
+        $params['stopsettling'] = $now - processor::STOP_SETTLING_AFTER;
+        $sql = "(status $insql AND NOT (status = :verified AND timeverified < :stopsettling))
+                OR (status IN (:new, :pending) AND timecreated < :expiry)";
+        $records = $DB->get_records_select('paygw_mellat_tx', $sql, $params, 'timemodified, id', 'id, status', 0, 500);
         foreach ($records as $record) {
             try {
                 $tx = $processor->process($record, $now);

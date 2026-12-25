@@ -65,10 +65,25 @@ class processor {
     /** @var int Seconds after which a transaction without an answer from the bank expires. */
     public const EXPIRE_AFTER = HOURSECS;
 
-    /** @var int Seconds after which an uncertain transaction is given up (the bank reverses it itself). */
+    /** @var int Seconds after which a sale that was never verified is given up (the bank reverses it itself). */
     public const GIVE_UP_AFTER = DAYSECS;
 
-    /** @var int How many times verification is attempted before asking for the state of the sale. */
+    /** @var int Seconds after which managers are told about a sale that could not be reversed. */
+    public const NOTIFY_UNKNOWN_AFTER = 2 * HOURSECS;
+
+    /** @var int Seconds after which managers are told about a sale that could not be settled. */
+    public const NOTIFY_UNSETTLED_AFTER = DAYSECS;
+
+    /** @var int Seconds after verification after which the task stops trying to settle a sale. */
+    public const STOP_SETTLING_AFTER = 7 * DAYSECS;
+
+    /** @var int Maximum number of payments a user can start in RATE_PERIOD seconds. */
+    public const RATE_LIMIT = 10;
+
+    /** @var int Period of RATE_LIMIT, in seconds. */
+    public const RATE_PERIOD = 10 * MINSECS;
+
+    /** @var int How many times verification is attempted before the result is treated as unknown. */
     protected const VERIFY_ATTEMPTS = 3;
 
     /** @var callable|null Factory returning a client for a gateway configuration (used by tests). */
@@ -143,7 +158,7 @@ class processor {
      * @param int $itemid Item id
      * @param int $userid Paying user
      * @return \stdClass The transaction record, status pending (token received) or failed
-     * @throws \moodle_exception When the item cannot be paid with this gateway
+     * @throws \moodle_exception When the item cannot be paid with this gateway, or too many payments were started
      */
     public function start(string $component, string $paymentarea, int $itemid, int $userid): \stdClass {
         global $DB;
@@ -153,6 +168,15 @@ class processor {
         [$payable, $amount] = self::get_amount($component, $paymentarea, $itemid);
 
         $now = time();
+        $recent = $DB->count_records_select(
+            'paygw_mellat_tx',
+            'userid = :userid AND timecreated > :since',
+            ['userid' => $userid, 'since' => $now - self::RATE_PERIOD]
+        );
+        if ($recent >= self::RATE_LIMIT) {
+            throw new \moodle_exception('errortoomany', 'paygw_mellat');
+        }
+
         $tx = (object) [
             'userid' => $userid,
             'accountid' => $payable->get_account_id(),
@@ -191,7 +215,7 @@ class processor {
             return $tx;
         }
         if ($rescode !== '0') {
-            $this->update($tx, ['status' => self::STATUS_FAILED, 'rescode' => $rescode]);
+            $this->update($tx, ['status' => self::STATUS_FAILED, 'rescode' => self::clean_code($rescode)]);
             return $tx;
         }
         $this->update($tx, ['status' => self::STATUS_PENDING, 'refid' => $refid, 'rescode' => $rescode]);
@@ -229,30 +253,35 @@ class processor {
                 // Already handled (repeated post, reload) or expired.
                 return $tx;
             }
-            $rescode = (string) ($data['ResCode'] ?? '');
+            $rescode = self::clean_code((string) ($data['ResCode'] ?? ''));
             $salereferenceid = (int) ($data['SaleReferenceId'] ?? 0);
+            $finalamount = (string) ($data['FinalAmount'] ?? '');
             $fields = [
                 'rescode' => $rescode,
                 'salereferenceid' => $salereferenceid > 0 ? $salereferenceid : null,
                 'cardpan' => self::clean_pan((string) ($data['CardHolderPan'] ?? '')),
-                'finalamount' => isset($data['FinalAmount']) && $data['FinalAmount'] !== '' ? (int) $data['FinalAmount'] : null,
+                'finalamount' => $finalamount !== '' ? (int) $finalamount : null,
             ];
             if ($rescode !== '0' || $salereferenceid <= 0) {
                 $fields['status'] = self::STATUS_FAILED;
                 $this->update($tx, $fields);
                 return $tx;
             }
+            // From here on the bank may hold the money. Until the order is delivered the transaction must be
+            // reversible, also if this request is interrupted: the scheduled task resolves unknown transactions.
+            $fields['status'] = self::STATUS_UNKNOWN;
             $this->update($tx, $fields);
 
             $client = $this->get_client($tx->accountid);
             $outcome = $this->verify_sale($client, $tx);
             if ($outcome === self::STATUS_VERIFIED) {
+                $this->update($tx, ['timeverified' => time()]);
                 if ($this->deliver($tx)) {
                     $this->settle($client, $tx);
                 } else {
                     $this->reverse($client, $tx);
                 }
-            } else {
+            } else if ($outcome !== self::STATUS_UNKNOWN) {
                 $this->update($tx, ['status' => $outcome]);
             }
             return $tx;
@@ -279,6 +308,9 @@ class processor {
             switch ($tx->status) {
                 case self::STATUS_VERIFIED:
                     $this->settle($this->get_client($tx->accountid), $tx);
+                    if ($tx->status === self::STATUS_VERIFIED && $tx->timeverified < $now - self::NOTIFY_UNSETTLED_AFTER) {
+                        $this->notify_managers($tx);
+                    }
                     break;
                 case self::STATUS_UNKNOWN:
                     $this->resolve_unknown($this->get_client($tx->accountid), $tx, $now);
@@ -297,16 +329,16 @@ class processor {
     }
 
     /**
-     * Verifies a sale, retrying as the bank recommends, and asks for its state if verification gives no answer.
+     * Verifies a sale, retrying as the bank recommends until it gives a definite answer.
      *
      * @param client $client Bank client
      * @param \stdClass $tx Transaction (rescode is updated)
-     * @return string STATUS_VERIFIED, STATUS_REVERSED, STATUS_FAILED or STATUS_UNKNOWN
+     * @return string STATUS_VERIFIED, STATUS_REVERSED or STATUS_UNKNOWN
      */
     protected function verify_sale(client $client, \stdClass $tx): string {
         for ($i = 0; $i < self::VERIFY_ATTEMPTS; $i++) {
             try {
-                $code = $client->verify((int) $tx->orderid, (int) $tx->salereferenceid);
+                $code = self::clean_code($client->verify((int) $tx->orderid, (int) $tx->salereferenceid));
             } catch (bank_exception $e) {
                 continue;
             }
@@ -318,21 +350,8 @@ class processor {
                 return self::STATUS_REVERSED;
             }
         }
-        try {
-            $code = $client->inquiry((int) $tx->orderid, (int) $tx->salereferenceid);
-            $this->update($tx, ['rescode' => $code]);
-            if ($code === '0' || $code === '43') {
-                return self::STATUS_VERIFIED;
-            }
-            if ($code === '48') {
-                return self::STATUS_REVERSED;
-            }
-        } catch (bank_exception $e) {
-            // No answer: the state stays uncertain.
-            return self::STATUS_UNKNOWN;
-        }
-        // The sale is not verified and the bank gave a definite answer; it reverses unverified sales itself.
-        return self::STATUS_FAILED;
+        // No definite answer: the scheduled task asks for the state of the sale and reverses it if needed.
+        return self::STATUS_UNKNOWN;
     }
 
     /**
@@ -359,9 +378,8 @@ class processor {
             if (!helper::deliver_order($tx->component, $tx->paymentarea, (int) $tx->itemid, $paymentid, (int) $tx->userid)) {
                 throw new \moodle_exception('errordeliver', 'paygw_mellat');
             }
-            $this->update($tx, ['status' => self::STATUS_VERIFIED, 'paymentid' => $paymentid]);
+            $this->update($tx, ['status' => self::STATUS_VERIFIED, 'paymentid' => $paymentid], false);
             $transaction->allow_commit();
-            return true;
         } catch (\Throwable $e) {
             try {
                 $transaction->rollback($e);
@@ -373,9 +391,12 @@ class processor {
                 );
             }
             // Rolled back in the database: restore the in-memory copy.
+            $tx->status = self::STATUS_UNKNOWN;
             $tx->paymentid = null;
             return false;
         }
+        $this->trigger_event($tx, self::STATUS_UNKNOWN);
+        return true;
     }
 
     /**
@@ -386,7 +407,7 @@ class processor {
      */
     protected function settle(client $client, \stdClass $tx): void {
         try {
-            $code = $client->settle((int) $tx->orderid, (int) $tx->salereferenceid);
+            $code = self::clean_code($client->settle((int) $tx->orderid, (int) $tx->salereferenceid));
         } catch (bank_exception $e) {
             // Stays verified; the scheduled task tries again.
             return;
@@ -406,7 +427,7 @@ class processor {
      */
     protected function reverse(client $client, \stdClass $tx): void {
         try {
-            $code = $client->reversal((int) $tx->orderid, (int) $tx->salereferenceid);
+            $code = self::clean_code($client->reversal((int) $tx->orderid, (int) $tx->salereferenceid));
         } catch (bank_exception $e) {
             $this->update($tx, ['status' => self::STATUS_UNKNOWN]);
             return;
@@ -418,23 +439,74 @@ class processor {
     /**
      * Resolves a transaction whose result is uncertain: reverses it if the bank holds the money.
      *
+     * A sale this site verified is never given up: reversal is retried and managers are told if it keeps
+     * failing, because the bank only returns unverified sales by itself.
+     *
      * @param client $client Bank client
      * @param \stdClass $tx Transaction in status unknown
      * @param int $now Current time
      */
     protected function resolve_unknown(client $client, \stdClass $tx, int $now): void {
-        try {
-            $code = $client->inquiry((int) $tx->orderid, (int) $tx->salereferenceid);
-        } catch (bank_exception $e) {
-            $code = null;
-        }
-        if ($code === '0' || $code === '43') {
+        if (!empty($tx->timeverified)) {
             $this->reverse($client, $tx);
-        } else if ($code === '48') {
-            $this->update($tx, ['status' => self::STATUS_REVERSED, 'rescode' => $code]);
-        } else if ($tx->timecreated < $now - self::GIVE_UP_AFTER) {
-            $this->update($tx, ['status' => self::STATUS_FAILED, 'rescode' => $code ?? $tx->rescode]);
+        } else {
+            try {
+                $code = self::clean_code($client->inquiry((int) $tx->orderid, (int) $tx->salereferenceid));
+            } catch (bank_exception $e) {
+                $code = null;
+            }
+            if ($code === '0' || $code === '43') {
+                // The bank holds the money for a sale that was not delivered.
+                $this->reverse($client, $tx);
+            } else if ($code === '48') {
+                $this->update($tx, ['status' => self::STATUS_REVERSED, 'rescode' => $code]);
+            } else if ($code !== null && $tx->timecreated < $now - self::GIVE_UP_AFTER) {
+                // The bank says the sale was never verified; it returns unverified sales by itself.
+                $this->update($tx, ['status' => self::STATUS_FAILED, 'rescode' => $code]);
+            }
         }
+        if ($tx->status === self::STATUS_UNKNOWN && $tx->timecreated < $now - self::NOTIFY_UNKNOWN_AFTER) {
+            $this->notify_managers($tx);
+        }
+    }
+
+    /**
+     * Tells the managers of transactions, once, that a transaction needs their attention.
+     *
+     * @param \stdClass $tx Transaction
+     */
+    protected function notify_managers(\stdClass $tx): void {
+        if (!empty($tx->timenotified)) {
+            return;
+        }
+        $context = \context_system::instance();
+        $recipients = get_users_by_capability($context, 'paygw/mellat:managetransactions', 'u.*') + get_admins();
+        $url = new \moodle_url('/payment/gateway/mellat/transactions.php', ['status' => $tx->status]);
+        foreach ($recipients as $recipient) {
+            $a = (object) [
+                'id' => $tx->id,
+                'orderid' => $tx->orderid,
+                'salereferenceid' => $tx->salereferenceid,
+                'status' => get_string('status_' . $tx->status, 'paygw_mellat'),
+                'url' => $url->out(false),
+            ];
+            $message = new \core\message\message();
+            $message->courseid = SITEID;
+            $message->component = 'paygw_mellat';
+            $message->name = 'transactionproblem';
+            $message->userfrom = \core_user::get_noreply_user();
+            $message->userto = $recipient;
+            $message->subject = get_string('problem_subject', 'paygw_mellat', $a);
+            $message->fullmessage = get_string('problem_body', 'paygw_mellat', $a);
+            $message->fullmessageformat = FORMAT_PLAIN;
+            $message->fullmessagehtml = '';
+            $message->smallmessage = $message->subject;
+            $message->notification = 1;
+            $message->contexturl = $url->out(false);
+            $message->contexturlname = get_string('transactions', 'paygw_mellat');
+            message_send($message);
+        }
+        $this->update($tx, ['timenotified' => time()]);
     }
 
     /**
@@ -442,14 +514,38 @@ class processor {
      *
      * @param \stdClass $tx Transaction
      * @param array $fields Field => value
+     * @param bool $event Whether to log a status change
      */
-    protected function update(\stdClass $tx, array $fields): void {
+    protected function update(\stdClass $tx, array $fields, bool $event = true): void {
         global $DB;
+        $oldstatus = $tx->status ?? null;
         $fields['timemodified'] = time();
         foreach ($fields as $name => $value) {
             $tx->$name = $value;
         }
         $DB->update_record('paygw_mellat_tx', (object) (['id' => $tx->id] + $fields));
+        if ($event && isset($fields['status']) && $fields['status'] !== $oldstatus) {
+            $this->trigger_event($tx, (string) $oldstatus);
+        }
+    }
+
+    /**
+     * Logs a status change of a transaction.
+     *
+     * @param \stdClass $tx Transaction with its new status
+     * @param string $oldstatus Previous status
+     */
+    protected function trigger_event(\stdClass $tx, string $oldstatus): void {
+        event\transaction_status_changed::create([
+            'context' => \context_system::instance(),
+            'objectid' => $tx->id,
+            'relateduserid' => $tx->userid,
+            'other' => [
+                'from' => $oldstatus,
+                'to' => $tx->status,
+                'rescode' => $tx->rescode ?? null,
+            ],
+        ])->trigger();
     }
 
     /**
@@ -497,6 +593,16 @@ class processor {
     public static function clean_pan(string $pan): ?string {
         $pan = substr(preg_replace('/[^0-9*]/', '', $pan), 0, 30);
         return $pan !== '' ? $pan : null;
+    }
+
+    /**
+     * Keeps only the digits of a response code, at most 10 of them.
+     *
+     * @param string $code Response code as received
+     * @return string
+     */
+    public static function clean_code(string $code): string {
+        return substr(preg_replace('/\D/', '', $code), 0, 10);
     }
 
     /**

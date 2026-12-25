@@ -18,11 +18,9 @@ Feature: Bank Mellat payment gateway
     And the following "core_payment > payment accounts" exist:
       | name     | gateways |
       | Account1 | mellat   |
+    And I enable "mellat" "paygw" plugin
+    And I enable "fee" "enrol" plugin
     And I log in as "admin"
-    And I navigate to "Plugins > Payment gateways > Manage payment gateways" in site administration
-    And I click on "Enable" "link" in the "Bank Mellat" "table_row"
-    And I navigate to "Plugins > Enrolments > Manage enrol plugins" in site administration
-    And I click on "Enable" "link" in the "Enrolment on payment" "table_row"
 
   Scenario: Gateway cannot be enabled without merchant details
     When I navigate to "Payments > Payment accounts" in site administration
@@ -32,13 +30,14 @@ Feature: Bank Mellat payment gateway
       | Terminal ID | 12ab |
     And I press "Save changes"
     Then I should see "The terminal ID must contain digits only."
+    And I should see "The payment gateway cannot be enabled because the configuration is incomplete."
     And I set the following fields to these values:
       | Terminal ID | 1234567  |
       | Username    | merchant |
       | Password    | secret   |
     And I press "Save changes"
     And I should not see "The terminal ID must contain digits only."
-    And I should see "Account1"
+    And I should see "Bank Mellat" in the "Account1" "table_row"
 
   @javascript
   Scenario: Student can choose Bank Mellat for a course sold in Rial

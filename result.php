@@ -32,6 +32,9 @@ $id = required_param('id', PARAM_INT);
 $PAGE->set_url(new moodle_url('/payment/gateway/mellat/result.php', ['id' => $id]));
 $PAGE->set_context(context_system::instance());
 require_login(null, false);
+if (isguestuser()) {
+    throw new moodle_exception('noguest');
+}
 
 $tx = $DB->get_record('paygw_mellat_tx', ['id' => $id], '*', MUST_EXIST);
 $own = ((int) $tx->userid === (int) $USER->id);

@@ -40,6 +40,9 @@ $url = new moodle_url('/payment/gateway/mellat/pay.php', [
 $PAGE->set_url($url);
 $PAGE->set_context(context_system::instance());
 require_login(null, false);
+if (isguestuser()) {
+    throw new moodle_exception('noguest');
+}
 require_sesskey();
 
 $PAGE->set_pagelayout('standard');

@@ -11,4 +11,5 @@ First development version.
 - Scheduled task to settle, reverse or expire unfinished transactions.
 - Transactions page with status filter and "Check now" action.
 - Persian/English payment page, optional mobile number, surcharge, configurable bank addresses.
+- Manager notifications for payments that could not be reversed or settled; events for status changes.
 - Privacy API provider. English and Persian language packs.

@@ -26,6 +26,9 @@
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+// The bank's cross-site post must not create or replace the user's session.
+define('NO_MOODLE_COOKIES', true);
+
 // phpcs:ignore moodle.Files.RequireLogin.Missing -- The bank posts here; the result is verified with the bank.
 require_once(__DIR__ . '/../../../config.php');
 

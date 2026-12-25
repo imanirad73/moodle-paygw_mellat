@@ -108,6 +108,25 @@ final class client_test extends \advanced_testcase {
         $this->assertSame('43', $client->verify(176668000000001, 987654321012));
     }
 
+    public function test_pay_request_without_refid(): void {
+        $this->resetAfterTest();
+        $client = new client(1234, 'merchant', 'secret', 'https://bank.invalid/pgw');
+        \curl::mock_response($this->answer('bpPayRequest', '0'));
+
+        $this->expectException(bank_exception::class);
+        $client->pay_request(176668000000003, 250000, 'https://moodle.invalid/callback.php');
+    }
+
+    public function test_https_setting(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/adminlib.php');
+        $setting = new local\admin_setting_httpsurl('paygw_mellat/serviceurl', 'x', '', client::DEFAULT_SERVICE_URL);
+        $this->assertTrue($setting->validate(''));
+        $this->assertTrue($setting->validate('https://bank.example.com/pgw'));
+        $this->assertIsString($setting->validate('http://bank.example.com/pgw'));
+        $this->assertIsString($setting->validate('javascript:alert(1)'));
+    }
+
     public function test_payment_url(): void {
         $this->resetAfterTest();
         $this->assertSame(client::DEFAULT_PAYMENT_URL, client::get_payment_url('fa'));

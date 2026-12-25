@@ -19,6 +19,8 @@ such as *Enrolment on payment* (`enrol_fee`).
 - If a purchase cannot be delivered after the bank took the money, the payment is reversed automatically
   so the money goes back to the payer's card.
 - A scheduled task completes unfinished settlements, reverses uncertain payments and expires abandoned ones.
+  Managers get a notification when a payment could not be reversed or settled automatically.
+- Every status change is logged as a Moodle event.
 - Transactions page for administrators and finance staff, with status filter and bank response codes.
 - Persian or English bank payment page, automatically by the user's language.
 - Optional: send the user's mobile number to the bank so saved cards are offered.
@@ -75,8 +77,8 @@ Then visit *Site administration → Notifications*.
 
 Site-wide settings are in *Site administration → Plugins → Payment gateways → Bank Mellat*:
 - **Surcharge** — percentage added to the price when paying with this gateway;
-- **Bank addresses** — the web service and payment page addresses. Keep the defaults unless the bank
-  gives you different addresses.
+- **Bank addresses** — the web service and payment page addresses (https only; empty means the default).
+  Keep the defaults unless the bank gives you different addresses.
 
 ## Usage
 
@@ -94,7 +96,14 @@ Money taken from a card for a payment that could not be completed is returned by
 *Site administration → Plugins → Payment gateways → Bank Mellat transactions* lists all payments with
 their order number, bank reference number, masked card number, status and the last bank response.
 Users with the right capability can click **Check now** to complete or clean up an unfinished
-transaction immediately instead of waiting for the scheduled task.
+transaction immediately instead of waiting for the scheduled task. Managers who are not site
+administrators open the page at `<your site>/payment/gateway/mellat/transactions.php`.
+
+If a payment could not be reversed or settled automatically, users with the capability
+`paygw/mellat:managetransactions` and site administrators receive a notification (*Bank Mellat payments
+that need attention*) with the order and bank reference numbers, so the case can be resolved with
+Behpardakht Mellat. Settlement is retried for 7 days; reversal of a payment that was taken but not
+delivered is retried until it succeeds.
 
 | Status | Meaning |
 |---|---|
@@ -103,7 +112,7 @@ transaction immediately instead of waiting for the scheduled task.
 | Failed | The bank refused the request or the payment |
 | Paid, awaiting settlement | Confirmed and delivered; settlement is retried automatically |
 | Completed | Confirmed, delivered and settled |
-| To be reversed | The result could not be confirmed; it will be reversed |
+| To be reversed | The bank may hold the money but the purchase was not delivered; it is reversed automatically |
 | Reversed | Reversed; the bank returns the money to the card |
 | Expired | The user never came back from the bank |
 
@@ -112,7 +121,7 @@ transaction immediately instead of waiting for the scheduled task.
 | Capability | Description | Default roles |
 |---|---|---|
 | `paygw/mellat:viewtransactions` | View the Bank Mellat transactions page | Manager |
-| `paygw/mellat:managetransactions` | Use *Check now* on unfinished transactions | Manager |
+| `paygw/mellat:managetransactions` | Use *Check now* on unfinished transactions and receive notifications about payments that need attention | Manager |
 
 ## Scheduled tasks
 
@@ -124,12 +133,14 @@ Make sure Moodle cron runs regularly.
 
 ## Privacy
 
-The plugin stores, for each payment: the user, the amount, the order number, the bank reference number,
-the masked card number reported by the bank and the status. To process a payment it sends the order
-number and the amount (and, only if enabled, the user's mobile number) to Behpardakht Mellat; the card
+The plugin stores, for each payment: the user, what was paid for, the amount, the order number, the bank
+payment token and reference number, the masked card number reported by the bank and the status. To
+process a payment it sends the order number, the amount, what is paid for (and, only if enabled, the
+user's mobile number) to Behpardakht Mellat; the card
 details are entered on the bank's own page and never reach Moodle.
 It implements the Moodle Privacy API, so data can be exported and deleted through the standard
-data-privacy tools.
+data-privacy tools. When the data of a user is deleted while one of their payments is still being
+settled or reversed, that payment is kept without the user and card number, so the bank process can finish.
 
 ## Languages
 
@@ -197,7 +208,7 @@ project and is not affiliated with or endorsed by them.
   یا جعلی از بانک نمی‌تواند خریدی را دو بار تحویل دهد.
 - اگر پس از کسر مبلغ، تحویل خرید ممکن نباشد، پرداخت به‌طور خودکار برگشت (Reverse) داده می‌شود.
 - یک وظیفه زمان‌بندی‌شده تسویه‌های ناتمام را کامل می‌کند، پرداخت‌های نامعلوم را برگشت می‌دهد و
-  پرداخت‌های رهاشده را منقضی می‌کند.
+  پرداخت‌های رهاشده را منقضی می‌کند. اگر برگشت یا تسویه خودکار ممکن نشود، به مدیران اعلان فرستاده می‌شود.
 - صفحه فهرست تراکنش‌ها برای مدیران و کارشناسان مالی.
 - صفحه پرداخت بانک به فارسی یا انگلیسی، به‌طور خودکار مطابق زبان کاربر.
 - امکان فرستادن شماره همراه کاربر به بانک برای نمایش کارت‌های ذخیره‌شده (اختیاری).
@@ -246,7 +257,8 @@ git clone https://github.com/imanirad73/moodle-paygw_mellat.git payment/gateway/
 
 در *مدیریت سایت ← افزونه‌ها ← درگاه‌های پرداخت ← تراکنش‌های بانک ملت* همه پرداخت‌ها با شماره سفارش،
 شماره مرجع بانک، شماره کارت پوشیده، وضعیت و آخرین پاسخ بانک دیده می‌شوند. با دکمه «بررسی اکنون» می‌توان
-تراکنش ناتمام را بی‌درنگ تکمیل یا پاک‌سازی کرد. اجرای منظم cron در Moodle لازم است.
+تراکنش ناتمام را بی‌درنگ تکمیل یا پاک‌سازی کرد. مدیرانی که مدیر کل سایت نیستند، این صفحه را در نشانی
+`payment/gateway/mellat/transactions.php` سایت خود باز می‌کنند. اجرای منظم cron در Moodle لازم است.
 
 ### حریم خصوصی
 

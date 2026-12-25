@@ -36,12 +36,16 @@ if ($status !== '' && !in_array($status, processor::STATUSES, true)) {
 
 $context = context_system::instance();
 $url = new moodle_url('/payment/gateway/mellat/transactions.php', $status !== '' ? ['status' => $status] : []);
-$PAGE->set_url($url);
-$PAGE->set_context($context);
-require_login(null, false);
-require_capability('paygw/mellat:viewtransactions', $context);
-
-$PAGE->set_pagelayout('admin');
+if (has_capability('moodle/site:config', $context)) {
+    require_once($CFG->libdir . '/adminlib.php');
+    admin_externalpage_setup('paygw_mellat_transactions', '', $status !== '' ? ['status' => $status] : []);
+} else {
+    $PAGE->set_url($url);
+    $PAGE->set_context($context);
+    require_login(null, false);
+    require_capability('paygw/mellat:viewtransactions', $context);
+    $PAGE->set_pagelayout('admin');
+}
 $PAGE->set_title(get_string('transactions', 'paygw_mellat'));
 $PAGE->set_heading(get_string('transactions', 'paygw_mellat'));
 
@@ -127,7 +131,7 @@ foreach ($records as $record) {
         s($record->salereferenceid),
         html_writer::tag('span', s($record->cardpan), ['dir' => 'ltr']),
         get_string('status_' . $record->status, 'paygw_mellat'),
-        s(($record->rescode ?? '') !== '' ? $record->rescode . ' – ' . processor::get_rescode_text($record->rescode) : ''),
+        ($record->rescode ?? '') !== '' ? s($record->rescode) . ' – ' . processor::get_rescode_text($record->rescode) : '',
         $action,
     ];
 }
