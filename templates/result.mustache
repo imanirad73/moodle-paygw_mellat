@@ -1,0 +1,47 @@
+{{!
+    This file is part of Moodle - https://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+}}
+{{!
+    @template paygw_mellat/result
+
+    Details of a payment shown on the result page.
+
+    Context variables required for this template:
+    * amount - Formatted amount
+    * orderid - Order number sent to the bank
+    * salereferenceid - Bank reference number, if any
+    * time - Formatted time of the payment
+
+    Example context (json):
+    {
+        "amount": "IRR 1,000,000",
+        "orderid": "176668000000012",
+        "salereferenceid": "123456789012",
+        "time": "Friday, 25 December 2026, 10:00 AM"
+    }
+}}
+<dl class="row paygw-mellat-result">
+    <dt class="col-sm-3">{{#str}} amount, paygw_mellat {{/str}}</dt>
+    <dd class="col-sm-9">{{amount}}</dd>
+    <dt class="col-sm-3">{{#str}} orderid, paygw_mellat {{/str}}</dt>
+    <dd class="col-sm-9"><span dir="ltr">{{orderid}}</span></dd>
+    {{#salereferenceid}}
+    <dt class="col-sm-3">{{#str}} salereferenceid, paygw_mellat {{/str}}</dt>
+    <dd class="col-sm-9"><span dir="ltr">{{salereferenceid}}</span></dd>
+    {{/salereferenceid}}
+    <dt class="col-sm-3">{{#str}} date {{/str}}</dt>
+    <dd class="col-sm-9">{{time}}</dd>
+</dl>
