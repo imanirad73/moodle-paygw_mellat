@@ -52,6 +52,8 @@ final class processor_test extends \advanced_testcase {
         global $DB;
         parent::setUp();
         $this->resetAfterTest();
+        // Delivery runs in a delegated transaction that must really roll back when it fails.
+        $this->preventResetByRollback();
 
         \core\plugininfo\paygw::enable_plugin('mellat', 1);
         set_config('enrol_plugins_enabled', 'manual,fee');

@@ -147,16 +147,22 @@ final class provider_test extends provider_testcase {
         global $DB;
         $this->resetAfterTest();
         $user = $this->getDataGenerator()->create_user();
-        $tx1 = $this->create_tx((int) $user->id, 501);
-        $this->create_tx((int) $user->id, 502);
+        $generator = $this->getDataGenerator()->get_plugin_generator('core_payment');
+        $account = $generator->create_payment_account(['gateways' => 'mellat']);
+        $payment1 = $generator->create_payment(['accountid' => $account->get('id'), 'amount' => 250000, 'userid' => $user->id,
+            'gateway' => 'mellat']);
+        $payment2 = $generator->create_payment(['accountid' => $account->get('id'), 'amount' => 250000, 'userid' => $user->id,
+            'gateway' => 'mellat']);
+        $tx1 = $this->create_tx((int) $user->id, $payment1);
+        $this->create_tx((int) $user->id, $payment2);
         $context = \context_system::instance();
 
-        provider::export_payment_data($context, ['payment'], (object) ['id' => 501]);
+        provider::export_payment_data($context, ['payment'], (object) ['id' => $payment1]);
         $data = writer::with_context($context)->get_data(['payment', get_string('gatewayname', 'paygw_mellat')]);
         $this->assertEquals($tx1->orderid, $data->orderid);
 
-        provider::delete_data_for_payment_sql('SELECT :pid', ['pid' => 501]);
-        $this->assertFalse($DB->record_exists('paygw_mellat_tx', ['paymentid' => 501]));
-        $this->assertTrue($DB->record_exists('paygw_mellat_tx', ['paymentid' => 502]));
+        provider::delete_data_for_payment_sql('SELECT id FROM {payments} WHERE id = :pid', ['pid' => $payment1]);
+        $this->assertFalse($DB->record_exists('paygw_mellat_tx', ['paymentid' => $payment1]));
+        $this->assertTrue($DB->record_exists('paygw_mellat_tx', ['paymentid' => $payment2]));
     }
 }
