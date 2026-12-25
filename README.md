@@ -1,10 +1,8 @@
 # Bank Mellat payment gateway (`paygw_mellat`)
 
-> [!WARNING]
-> **This plugin is under active development and is not ready for production use.**
-> Features may be incomplete, and the database structure may change without an upgrade path.
-> Please do not install it on a live Moodle site yet. Watch this repository or check the
-> [Releases](https://github.com/imanirad73/moodle-paygw_mellat/releases) page for the first stable version.
+> [!NOTE]
+> **Beta release (MATURITY_BETA).** The plugin is feature-complete and being tested.
+> Try it on a test site first and report any problems in the [issue tracker](https://github.com/imanirad73/moodle-paygw_mellat/issues).
 
 A Moodle payment gateway for the Bank Mellat (Behpardakht Mellat, به‌پرداخت ملت) internet payment
 gateway. Users pay in Iranian Rial with any Shetab bank card, for everything that uses Moodle payments,
@@ -170,7 +168,7 @@ Behpardakht Mellat.
 
 | Plugin version | Moodle versions |
 |---|---|
-| 0.1 | 4.5 – 5.3 |
+| 0.9 | 4.5 – 5.3 |
 
 ## Author
 
@@ -191,10 +189,9 @@ project and is not affiliated with or endorsed by them.
 
 <div dir="rtl">
 
-> [!WARNING]
-> **این افزونه در حال توسعه است و هنوز برای استفاده در سایت‌های واقعی آماده نیست.**
-> لطفاً تا انتشار نسخه پایدار، آن را روی سایت Moodle اصلی خود نصب نکنید.
-> برای اطلاع از نسخه‌های جدید، صفحه [Releases](https://github.com/imanirad73/moodle-paygw_mellat/releases) را دنبال کنید.
+> [!NOTE]
+> **نسخه آزمایشی (Beta):** امکانات افزونه کامل است و در حال آزمایش است.
+> لطفاً ابتدا آن را روی یک سایت آزمایشی نصب کنید و مشکلات را در [بخش Issues](https://github.com/imanirad73/moodle-paygw_mellat/issues) گزارش دهید.
 
 ### معرفی
 

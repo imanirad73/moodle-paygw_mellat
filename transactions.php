@@ -111,6 +111,13 @@ $table->head = [
     get_string('bankresponse', 'paygw_mellat'),
     '',
 ];
+$componentnames = [];
+foreach ($records as $record) {
+    if (!isset($componentnames[$record->component])) {
+        $componentnames[$record->component] = get_string_manager()->string_exists('pluginname', $record->component)
+            ? get_string('pluginname', $record->component) : $record->component;
+    }
+}
 $actionable = [processor::STATUS_VERIFIED, processor::STATUS_UNKNOWN, processor::STATUS_NEW, processor::STATUS_PENDING];
 foreach ($records as $record) {
     $action = '';
@@ -122,16 +129,24 @@ foreach ($records as $record) {
             ['type' => single_button::BUTTON_SECONDARY]
         );
     }
+    // A '0' from the payment request only means the bank accepted the order, not that it was paid.
+    $rescode = (string) ($record->rescode ?? '');
+    $unpaid = in_array($record->status, [processor::STATUS_NEW, processor::STATUS_PENDING, processor::STATUS_EXPIRED], true);
+    $bankresponse = '';
+    if ($rescode !== '' && !($unpaid && $rescode === '0')) {
+        $bankresponse = s($rescode) . ' – ' . processor::get_rescode_text($rescode);
+    }
     $table->data[] = [
         userdate($record->timecreated, get_string('strftimedatetimeshort', 'core_langconfig')),
         html_writer::link(new moodle_url('/user/profile.php', ['id' => $record->userid]), fullname($record)),
         helper::get_cost_as_string((float) $record->amount, $record->currency),
-        s($record->component . ' / ' . $record->paymentarea . ' / ' . $record->itemid),
+        s($componentnames[$record->component]) .
+            html_writer::div(s($record->paymentarea . ' / ' . $record->itemid), 'small text-muted'),
         s($record->orderid),
         s($record->salereferenceid),
         html_writer::tag('span', s($record->cardpan), ['dir' => 'ltr']),
         get_string('status_' . $record->status, 'paygw_mellat'),
-        ($record->rescode ?? '') !== '' ? s($record->rescode) . ' – ' . processor::get_rescode_text($record->rescode) : '',
+        $bankresponse,
         $action,
     ];
 }

@@ -1,5 +1,12 @@
 # Changes
 
+## 0.9.0 (2026-12-25) — beta
+
+- First beta release. Installed and checked on a production-like site.
+- Transactions page: the Item column shows the plugin name with the payment area and item id.
+- Transactions page: unpaid or expired transactions no longer show the payment request code 0 as
+  "Transaction successful".
+
 ## 0.1.0 (2026-12-25) — alpha
 
 First development version.
