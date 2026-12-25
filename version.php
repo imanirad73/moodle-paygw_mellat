@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'paygw_mellat';
-$plugin->version   = 2026122502;
+$plugin->version   = 2026122503;
 $plugin->requires  = 2024100700; // Moodle 4.5 LTS.
 $plugin->supported = [405, 503];
 $plugin->maturity  = MATURITY_BETA;
-$plugin->release   = '0.9.0';
+$plugin->release   = '0.9.1';

@@ -20,6 +20,7 @@ such as *Enrolment on payment* (`enrol_fee`).
   Managers get a notification when a payment could not be reversed or settled automatically.
 - Every status change is logged as a Moodle event.
 - Transactions page for administrators and finance staff, with status filter and bank response codes.
+- The Behpardakht Mellat logo is shown in Moodle's payment dialog.
 - Persian or English bank payment page, automatically by the user's language.
 - Optional: send the user's mobile number to the bank so saved cards are offered.
 - Optional surcharge, like other Moodle payment gateways.
@@ -182,8 +183,10 @@ License, or (at your option) any later version. See [LICENSE](LICENSE).
 
 © 2026 Ali Imanirad
 
-Bank Mellat and Behpardakht Mellat are names of their respective owners. This plugin is an independent
-project and is not affiliated with or endorsed by them.
+Bank Mellat and Behpardakht Mellat are names of their respective owners. The Behpardakht Mellat logo
+(`pix/img.png`, shown in the payment dialog) is a trademark of Behpardakht Mellat, taken from its official
+website, and is not covered by the GPL licence of this plugin. This plugin is an independent project and is
+not affiliated with or endorsed by them.
 
 ## راهنمای فارسی
 
@@ -207,6 +210,7 @@ project and is not affiliated with or endorsed by them.
 - یک وظیفه زمان‌بندی‌شده تسویه‌های ناتمام را کامل می‌کند، پرداخت‌های نامعلوم را برگشت می‌دهد و
   پرداخت‌های رهاشده را منقضی می‌کند. اگر برگشت یا تسویه خودکار ممکن نشود، به مدیران اعلان فرستاده می‌شود.
 - صفحه فهرست تراکنش‌ها برای مدیران و کارشناسان مالی.
+- نمایش نشان (لوگوی) به‌پرداخت ملت در پنجره انتخاب روش پرداخت Moodle.
 - صفحه پرداخت بانک به فارسی یا انگلیسی، به‌طور خودکار مطابق زبان کاربر.
 - امکان فرستادن شماره همراه کاربر به بانک برای نمایش کارت‌های ذخیره‌شده (اختیاری).
 - نیازی به افزونه SOAP در PHP ندارد.
@@ -267,5 +271,9 @@ git clone https://github.com/imanirad73/moodle-paygw_mellat.git payment/gateway/
 اشکال‌ها و پیشنهادها را در [بخش Issues](https://github.com/imanirad73/moodle-paygw_mellat/issues) ثبت کنید.
 مشکلات امنیتی را به‌صورت عمومی ثبت نکنید و به airid73@gmail.com ایمیل بزنید.
 پرسش‌های مربوط به قرارداد پذیرندگی، ترمینال، دامنه یا IP ثبت‌شده را باید از به‌پرداخت ملت بپرسید.
+
+نام و نشان بانک ملت و به‌پرداخت ملت متعلق به صاحبان آن‌هاست. نشان به‌پرداخت (`pix/img.png`) از وب‌سایت رسمی
+به‌پرداخت ملت گرفته شده و مشمول مجوز GPL این افزونه نیست. این افزونه پروژه‌ای مستقل است و وابستگی یا تأییدی
+از سوی آن‌ها ندارد.
 
 </div>

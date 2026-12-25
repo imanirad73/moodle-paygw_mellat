@@ -1,5 +1,9 @@
 # Changes
 
+## 0.9.1 (2026-12-25) — beta
+
+- Show the Behpardakht Mellat logo in the "Select payment type" dialog.
+
 ## 0.9.0 (2026-12-25) — beta
 
 - First beta release. Installed and checked on a production-like site.
